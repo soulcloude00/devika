@@ -18,7 +18,7 @@ import tiktoken
 
 from src.apis.project import project_bp
 from src.config import Config
-from src.logger import Logger, route_logger
+from src.logger import Logger
 from src.project import ProjectManager
 from src.state import AgentState
 from src.agents import Agent
@@ -26,17 +26,14 @@ from src.llm import LLM
 
 
 app = Flask(__name__)
-CORS(app, resources={r"/*": {"origins": # Change the origin to your frontend URL
-                             [
-                                 "https://localhost:3000",
-                                 "http://localhost:3000",
-                                 ]}}) 
+config = Config()
+CORS(app, resources={r"/*": {"origins": config.get_allowed_origins()}})
 app.register_blueprint(project_bp)
 socketio.init_app(app)
 
 
 log = logging.getLogger("werkzeug")
-log.disabled = True
+log.disabled = False
 
 
 TIKTOKEN_ENC = tiktoken.get_encoding("cl100k_base")
@@ -45,9 +42,13 @@ os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 manager = ProjectManager()
 AgentState = AgentState()
-config = Config()
 logger = Logger()
 
+# Register a general error handler
+@app.errorhandler(Exception)
+def handle_exception(e):
+    logger.error(f"An error occurred: {e}", exc_info=True)
+    return jsonify({"error": "An internal server error occurred."}), 500
 
 # initial socket
 @socketio.on('socket_connect')
@@ -57,7 +58,6 @@ def test_connect(data):
 
 
 @app.route("/api/data", methods=["GET"])
-@route_logger(logger)
 def data():
     project = manager.get_project_list()
     models = LLM().list_models()
@@ -82,28 +82,27 @@ def handle_message(data):
     project_name = data.get('project_name')
     search_engine = data.get('search_engine').lower()
 
-    agent = Agent(base_model=base_model, search_engine=search_engine)
+    agent = Agent(base_model=base_model, search_engine=search_engine, project_name=project_name)
 
     state = AgentState.get_latest_state(project_name)
     if not state:
-        thread = Thread(target=lambda: agent.execute(message, project_name))
+        thread = Thread(target=lambda: agent.execute(message))
         thread.start()
     else:
         if AgentState.is_agent_completed(project_name):
-            thread = Thread(target=lambda: agent.subsequent_execute(message, project_name))
+            thread = Thread(target=lambda: agent.subsequent_execute(message))
             thread.start()
         else:
             emit_agent("info", {"type": "warning", "message": "previous agent doesn't completed it's task."})
             last_state = AgentState.get_latest_state(project_name)
             if last_state["agent_is_active"] or not last_state["completed"]:
-                thread = Thread(target=lambda: agent.execute(message, project_name))
+                thread = Thread(target=lambda: agent.execute(message))
                 thread.start()
             else:
-                thread = Thread(target=lambda: agent.subsequent_execute(message, project_name))
+                thread = Thread(target=lambda: agent.subsequent_execute(message))
                 thread.start()
 
 @app.route("/api/is-agent-active", methods=["POST"])
-@route_logger(logger)
 def is_agent_active():
     data = request.json
     project_name = data.get("project_name")
@@ -112,7 +111,6 @@ def is_agent_active():
 
 
 @app.route("/api/get-agent-state", methods=["POST"])
-@route_logger(logger)
 def get_agent_state():
     data = request.json
     project_name = data.get("project_name")
@@ -121,14 +119,16 @@ def get_agent_state():
 
 
 @app.route("/api/get-browser-snapshot", methods=["GET"])
-@route_logger(logger)
 def browser_snapshot():
     snapshot_path = request.args.get("snapshot_path")
+
+    if not snapshot_path or not snapshot_path.startswith(os.getcwd()):
+        return jsonify({"error": "Invalid snapshot path."}), 400
+
     return send_file(snapshot_path, as_attachment=True)
 
 
 @app.route("/api/get-browser-session", methods=["GET"])
-@route_logger(logger)
 def get_browser_session():
     project_name = request.args.get("project_name")
     agent_state = AgentState.get_latest_state(project_name)
@@ -140,7 +140,6 @@ def get_browser_session():
 
 
 @app.route("/api/get-terminal-session", methods=["GET"])
-@route_logger(logger)
 def get_terminal_session():
     project_name = request.args.get("project_name")
     agent_state = AgentState.get_latest_state(project_name)
@@ -152,17 +151,20 @@ def get_terminal_session():
 
 
 @app.route("/api/run-code", methods=["POST"])
-@route_logger(logger)
 def run_code():
     data = request.json
     project_name = data.get("project_name")
     code = data.get("code")
-    # TODO: Implement code execution logic
-    return jsonify({"message": "Code execution started"})
+
+    logger.info(f"Received code for project: {project_name}")
+    logger.info(f"Code: {code}")
+
+    # For now, we'll just log the code and return a success message.
+    # A more sophisticated implementation would involve sandboxing and execution.
+    return jsonify({"message": "Code received and logged successfully."})
 
 
 @app.route("/api/calculate-tokens", methods=["POST"])
-@route_logger(logger)
 def calculate_tokens():
     data = request.json
     prompt = data.get("prompt")
@@ -171,7 +173,6 @@ def calculate_tokens():
 
 
 @app.route("/api/token-usage", methods=["GET"])
-@route_logger(logger)
 def token_usage():
     project_name = request.args.get("project_name")
     token_count = AgentState.get_latest_token_usage(project_name)
@@ -185,7 +186,6 @@ def real_time_logs():
 
 
 @app.route("/api/settings", methods=["POST"])
-@route_logger(logger)
 def set_settings():
     data = request.json
     config.update_config(data)
@@ -193,14 +193,12 @@ def set_settings():
 
 
 @app.route("/api/settings", methods=["GET"])
-@route_logger(logger)
 def get_settings():
     configs = config.get_config()
     return jsonify({"settings": configs})
 
 
 @app.route("/api/status", methods=["GET"])
-@route_logger(logger)
 def status():
     return jsonify({"status": "server is running!"})
 

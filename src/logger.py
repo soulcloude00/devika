@@ -20,8 +20,8 @@ class Logger:
         self.logger.info(message)
         self.logger.flush()
 
-    def error(self, message: str):
-        self.logger.error(message)
+    def error(self, message: str, exc_info=False):
+        self.logger.error(message, exc_info=exc_info)
         self.logger.flush()
 
     def warning(self, message: str):

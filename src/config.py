@@ -107,6 +107,9 @@ class Config:
 
     def get_logging_prompts(self):
         return self.config["LOGGING"]["LOG_PROMPTS"] == "true"
+
+    def get_allowed_origins(self):
+        return self.config.get("ALLOWED_ORIGINS", ["http://localhost:3000", "https://localhost:3000"])
     
     def get_timeout_inference(self):
         return self.config["TIMEOUT"]["INFERENCE"]
